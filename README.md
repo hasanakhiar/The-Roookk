@@ -6,11 +6,28 @@ OTB chess live board capture, 2D spectating, and tournament management — SWE 4
 
 - `code/api/` — FastAPI backend (SQLAlchemy, Alembic, `python-chess`, WebSockets)
 - `code/web/` — Next.js App Router frontend (TypeScript, `react-chessboard`, `chess.js`)
-- `code/docker-compose.yml` — PostgreSQL 16 database container
+- `code/docker-compose.yml` — PostgreSQL 16 (plus optional `full` profile for `api` and `web`)
 - `doc/` — Project documentation (`proposal.pdf`, `er-diagram.png`)
 
-## Developer Quickstart
+## Running with Docker
 
+### Option A — Full Stack in Docker (`--profile full`)
+Run PostgreSQL, FastAPI, and Next.js together with no local Python/Node setup:
+```bash
+cd code
+cp .env.example .env           # Windows cmd/PowerShell: copy .env.example .env
+docker compose --profile full up --build -d
+```
+One-time database migration and seed:
+```bash
+docker compose exec api uv run alembic upgrade head
+docker compose exec api uv run python -m scripts.seed
+```
+- Frontend: `http://localhost:3000`
+- Backend Swagger UI: `http://localhost:8000/docs`
+- Stop containers: `docker compose --profile full down`
+
+### Option B — Postgres in Docker + Local Hot-Reload (Recommended for Dev)
 1. **Start PostgreSQL**
    ```bash
    cd code && cp .env.example .env && docker compose up -d
@@ -19,7 +36,7 @@ OTB chess live board capture, 2D spectating, and tournament management — SWE 4
 2. **Backend (FastAPI)**
    ```bash
    cd code/api
-   uv sync # or: pip install -r requirements.txt
+   uv sync                      # or: pip install -r requirements.txt
    uv run alembic upgrade head
    uv run python -m scripts.seed
    uv run uvicorn app.main:app --reload
@@ -31,6 +48,10 @@ OTB chess live board capture, 2D spectating, and tournament management — SWE 4
    ```
    *(Frontend `NEXT_PUBLIC_*` vars live in `code/web/.env.local`, not `code/.env`.)*
    App: `http://localhost:3000`
+
+### Common Notes (Port Conflicts & LAN Phone Testing)
+- **Port `5432` already in use:** If a local PostgreSQL service is running, set `POSTGRES_PORT=5433` in `code/.env` and update the port in `DATABASE_URL` to `5433`.
+- **Testing from a phone on the same Wi-Fi:** Run FastAPI with `--host 0.0.0.0`, add your frontend LAN origin to `CORS_ORIGINS` in `code/.env`, and point `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` in `code/web/.env.local` to your laptop's LAN IP.
 
 ## Branching & Notes
 
