@@ -46,6 +46,8 @@ async def match_websocket(websocket: WebSocket, match_id: UUID) -> None:
     with SessionLocal() as db:
         match = _load_match(db, match_id)
         if match is None:
+            # Accept before closing so browsers receive WS code 4404 instead of HTTP 403 (1006).
+            await websocket.accept()
             await websocket.close(code=4404)
             return
         initial = serialize_match(match).model_dump(mode="json")
@@ -57,7 +59,7 @@ async def match_websocket(websocket: WebSocket, match_id: UUID) -> None:
         while True:
             try:
                 data = await websocket.receive_json()
-            except ValueError:
+            except (ValueError, KeyError, TypeError):
                 await _send_error(websocket, "Invalid JSON payload")
                 continue
 
@@ -66,7 +68,7 @@ async def match_websocket(websocket: WebSocket, match_id: UUID) -> None:
                 continue
 
             msg_type = data.get("type")
-            payload = data.get("payload") or {}
+            payload = data.get("payload", {})
             if not isinstance(payload, dict):
                 await _send_error(websocket, "Message payload must be an object")
                 continue
@@ -94,10 +96,13 @@ async def _handle_submit_move(
     try:
         parsed = SubmitMovePayload.model_validate(payload)
     except ValidationError as exc:
-        await _send_error(websocket, f"Invalid submit_move payload: {exc.errors()[0]['msg']}")
+        await _send_error(
+            websocket, f"Invalid submit_move payload: {exc.errors()[0]['msg']}"
+        )
         return
 
-    if not settings.allow_dev_ws_tokens and not parsed.token:
+    # TODO(Day 2): Replace non-empty token check with real JWT / BoardDeviceToken validation.
+    if not settings.allow_dev_ws_tokens and not parsed.token.strip():
         await _send_error(websocket, "Authentication token required")
         return
 
@@ -166,28 +171,40 @@ async def _handle_submit_move(
 
             new_status = match.status
             new_result = match.result
+            new_clock_running_side = match.clock_running_side
 
             try:
                 db.commit()
+                db.refresh(event)
             except IntegrityError:
                 db.rollback()
                 await _send_error(websocket, "Concurrent move conflict, please retry")
                 return
+
+            event_id = str(event.id)
+            event_source = event.source
+            event_created_at = (
+                event.created_at.isoformat() if event.created_at else now.isoformat()
+            )
 
     await manager.broadcast(
         match_id,
         {
             "type": "move_applied",
             "payload": {
+                "id": event_id,
                 "ply": next_ply,
                 "san": res.san,
                 "uci": res.uci,
                 "fen": res.fen_after,
                 "pgn": new_pgn,
+                "source": event_source,
                 "white_clock_ms": w_ms,
                 "black_clock_ms": b_ms,
+                "clock_running_side": new_clock_running_side,
                 "status": new_status,
                 "result": new_result,
+                "created_at": event_created_at,
             },
         },
     )
@@ -196,6 +213,12 @@ async def _handle_submit_move(
 async def _handle_clock_tap(
     websocket: WebSocket, match_id: UUID, payload: dict
 ) -> None:
+    token = str(payload.get("token") or "").strip()
+    # TODO(Day 2): Replace non-empty token check with real BoardDeviceToken validation.
+    if not settings.allow_dev_ws_tokens and not token:
+        await _send_error(websocket, "Authentication token required")
+        return
+
     side = str(payload.get("side", "")).upper()
     if side not in {"WHITE", "BLACK"}:
         await _send_error(websocket, "clock_tap side must be WHITE or BLACK")
@@ -225,7 +248,12 @@ async def _handle_clock_tap(
             match.black_clock_ms = b_ms
             match.clock_running_side = next_side
             match.clock_updated_at = now
-            db.commit()
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                await _send_error(websocket, "Failed to update clock")
+                return
 
     await manager.broadcast(
         match_id,

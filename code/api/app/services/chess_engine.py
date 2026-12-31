@@ -5,6 +5,16 @@ import chess
 import chess.pgn
 
 VALID_PROMOTIONS = {"q", "r", "b", "n"}
+VALID_PREFIXED_PROMOTIONS = {
+    "wq",
+    "wr",
+    "wb",
+    "wn",
+    "bq",
+    "br",
+    "bb",
+    "bn",
+}
 
 
 class IllegalMoveError(ValueError):
@@ -50,11 +60,11 @@ def compute_live_clocks(
 def _normalize_promotion(
     board: chess.Board, from_sq: str, to_sq: str, promotion: str | None
 ) -> str | None:
-    if promotion:
-        promo = promotion.strip().lower()[-1]
-        if promo not in VALID_PROMOTIONS:
-            raise IllegalMoveError(f"Invalid promotion piece: {promotion}")
-        return promo
+    if promotion is not None and promotion != "":
+        raw = promotion.strip().lower()
+        if raw in VALID_PROMOTIONS or raw in VALID_PREFIXED_PROMOTIONS:
+            return raw[-1]
+        raise IllegalMoveError(f"Invalid promotion piece: {promotion}")
 
     try:
         piece = board.piece_at(chess.parse_square(from_sq))
@@ -79,10 +89,22 @@ def apply_move(
     if len(from_clean) != 2 or len(to_clean) != 2:
         raise IllegalMoveError(f"Invalid square notation: {from_sq} -> {to_sq}")
 
+    fen_parts = current_fen.strip().split()
+    if len(fen_parts) != 6:
+        raise IllegalMoveError("Invalid FEN: expected 6 space-separated fields")
+    try:
+        if int(fen_parts[5]) < 1:
+            raise IllegalMoveError("Invalid FEN: fullmove number must be >= 1")
+    except ValueError as exc:
+        raise IllegalMoveError(f"Invalid FEN fullmove number: {exc}") from exc
+
     try:
         board = chess.Board(current_fen)
     except ValueError as exc:
         raise IllegalMoveError(f"Invalid FEN: {exc}") from exc
+
+    if not board.is_valid():
+        raise IllegalMoveError("Invalid chess position")
 
     promo = _normalize_promotion(board, from_clean, to_clean, promotion)
     uci_str = f"{from_clean}{to_clean}{promo or ''}"
@@ -108,6 +130,13 @@ def apply_move(
     )
 
 
+def _sanitize_header(value: str | None, fallback: str) -> str:
+    if not value:
+        return fallback
+    cleaned = " ".join(value.splitlines()).replace('"', "'").strip()
+    return cleaned or fallback
+
+
 def build_pgn(
     uci_moves: list[str],
     white_name: str | None = None,
@@ -115,8 +144,8 @@ def build_pgn(
     result: str | None = None,
 ) -> str:
     game = chess.pgn.Game()
-    game.headers["White"] = white_name or "White"
-    game.headers["Black"] = black_name or "Black"
+    game.headers["White"] = _sanitize_header(white_name, "White")
+    game.headers["Black"] = _sanitize_header(black_name, "Black")
     game.headers["Result"] = result or "*"
 
     node = game

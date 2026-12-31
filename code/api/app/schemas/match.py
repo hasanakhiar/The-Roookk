@@ -37,8 +37,8 @@ class MatchStateOut(BaseModel):
 class SubmitMovePayload(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    from_square: str = Field(alias="from")
-    to: str
-    promotion: str | None = None
+    from_square: str = Field(alias="from", max_length=8)
+    to: str = Field(max_length=8)
+    promotion: str | None = Field(default=None, max_length=16)
     source: MoveSource = MoveSource.MANUAL_FIX
-    token: str = ""
+    token: str = Field(default="", max_length=512)

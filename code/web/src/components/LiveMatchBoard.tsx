@@ -1,5 +1,6 @@
 "use client";
 
+import { Chess } from "chess.js";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chessboard } from "react-chessboard";
@@ -10,15 +11,19 @@ import { MatchState, MoveEvent, WS_URL, fetchMatch } from "@/lib/api";
 type WsStatus = "connecting" | "live" | "reconnecting" | "closed";
 
 interface MoveAppliedPayload {
+  id?: string;
   ply: number;
   san: string;
   uci: string;
   fen: string;
   pgn: string;
+  source?: MoveEvent["source"];
   white_clock_ms: number;
   black_clock_ms: number;
+  clock_running_side?: "WHITE" | "BLACK" | null;
   status: MatchState["status"];
   result: string | null;
+  created_at?: string;
 }
 
 interface ClockSyncPayload {
@@ -43,15 +48,22 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopReconnectRef = useRef(false);
+  const fenRef = useRef<string | null>(null);
 
-  // Initial REST hydration
+  useEffect(() => {
+    fenRef.current = match?.fen ?? null;
+  }, [match?.fen]);
+
+  // Initial REST hydration (never overwrite newer live WS state)
   useEffect(() => {
     let cancelled = false;
+    stopReconnectRef.current = false;
 
     fetchMatch(matchId)
       .then((data) => {
         if (!cancelled) {
-          setMatch(data);
+          setMatch((prev) => prev ?? data);
           setLoadError(null);
         }
       })
@@ -60,6 +72,18 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
           const message =
             err instanceof Error ? err.message : "Failed to load match";
           setLoadError(message);
+          if (message.includes(": 404") || message.includes(": 422")) {
+            stopReconnectRef.current = true;
+            if (reconnectTimerRef.current) {
+              clearTimeout(reconnectTimerRef.current);
+              reconnectTimerRef.current = null;
+            }
+            if (wsRef.current) {
+              wsRef.current.close();
+              wsRef.current = null;
+            }
+            setWsStatus("closed");
+          }
         }
       });
 
@@ -73,7 +97,7 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
     let unmounted = false;
 
     function connect(isReconnect: boolean) {
-      if (unmounted) return;
+      if (unmounted || stopReconnectRef.current) return;
       setWsStatus(isReconnect ? "reconnecting" : "connecting");
 
       const ws = new WebSocket(
@@ -82,7 +106,7 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (!unmounted) {
+        if (!unmounted && !stopReconnectRef.current) {
           setWsStatus("live");
         }
       };
@@ -108,15 +132,15 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
             if (!prev) return prev;
             const alreadyPresent = prev.moves.some((m) => m.ply === p.ply);
             const nextMove: MoveEvent = {
-              id: `ply-${p.ply}`,
+              id: p.id ?? `ply-${p.ply}`,
               ply: p.ply,
               san: p.san,
               uci: p.uci,
               fen_after: p.fen,
-              source: "MANUAL_FIX",
+              source: p.source ?? "MANUAL_FIX",
               white_clock_ms: p.white_clock_ms,
               black_clock_ms: p.black_clock_ms,
-              created_at: new Date().toISOString(),
+              created_at: p.created_at ?? new Date().toISOString(),
             };
             return {
               ...prev,
@@ -124,6 +148,10 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
               pgn: p.pgn,
               white_clock_ms: p.white_clock_ms,
               black_clock_ms: p.black_clock_ms,
+              clock_running_side:
+                p.clock_running_side !== undefined
+                  ? p.clock_running_side
+                  : prev.clock_running_side,
               status: p.status,
               result: p.result,
               moves: alreadyPresent ? prev.moves : [...prev.moves, nextMove],
@@ -152,9 +180,10 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
           wsRef.current = null;
         }
         if (unmounted) return;
-        if (event.code === 4404) {
+        if (event.code === 4404 || stopReconnectRef.current) {
+          stopReconnectRef.current = true;
           setWsStatus("closed");
-          setLoadError("Match not found");
+          setLoadError((prev) => prev ?? "Match not found");
           return;
         }
         setWsStatus("reconnecting");
@@ -223,6 +252,35 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
         return false;
       }
 
+      const currentFen = fenRef.current;
+      if (!currentFen) return false;
+
+      // Validate locally with chess.js so react-chessboard@5 never keeps stale
+      // manuallyDroppedPieceAndSquare state on illegal drops.
+      let promotion: string | undefined;
+      try {
+        const board = new Chess(currentFen);
+        const piece = board.get(sourceSquare as Parameters<Chess["get"]>[0]);
+        if (
+          piece?.type === "p" &&
+          (targetSquare.endsWith("8") || targetSquare.endsWith("1"))
+        ) {
+          promotion = "q";
+        }
+        const check = board.move({
+          from: sourceSquare,
+          to: targetSquare,
+          promotion,
+        });
+        if (!check) {
+          setMoveError("Illegal move");
+          return false;
+        }
+      } catch {
+        setMoveError("Illegal move");
+        return false;
+      }
+
       setMoveError(null);
       ws.send(
         JSON.stringify({
@@ -230,6 +288,7 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
           payload: {
             from: sourceSquare,
             to: targetSquare,
+            ...(promotion ? { promotion } : {}),
             source: "MANUAL_FIX",
             token: "",
           },
@@ -349,7 +408,7 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
             </span>
             <span
               className={`font-mono text-lg font-semibold ${
-                match.clock_running_side === "BLACK"
+                match.status === "LIVE" && match.clock_running_side === "BLACK"
                   ? "text-emerald-600 dark:text-emerald-400"
                   : "text-slate-700 dark:text-slate-300"
               }`}
@@ -375,7 +434,7 @@ export default function LiveMatchBoard({ matchId }: { matchId: string }) {
             </span>
             <span
               className={`font-mono text-lg font-semibold ${
-                match.clock_running_side === "WHITE"
+                match.status === "LIVE" && match.clock_running_side === "WHITE"
                   ? "text-emerald-600 dark:text-emerald-400"
                   : "text-slate-700 dark:text-slate-300"
               }`}
