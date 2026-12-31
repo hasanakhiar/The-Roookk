@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import matches
+from app.ws import match_ws
 
 app = FastAPI(title="The Roook API", version="0.1.0")
 
@@ -15,6 +16,7 @@ app.add_middleware(
 )
 
 app.include_router(matches.router)
+app.include_router(match_ws.router)
 
 
 @app.get("/api/health")
