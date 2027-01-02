@@ -53,6 +53,17 @@ docker compose exec api uv run python -m scripts.seed
 - **Port `5432` already in use:** If a local PostgreSQL service is running, set `POSTGRES_PORT=5433` in `code/.env` and update the port in `DATABASE_URL` to `5433`.
 - **Testing from a phone on the same Wi-Fi:** Run FastAPI with `--host 0.0.0.0`, add your frontend LAN origin to `CORS_ORIGINS` in `code/.env`, and point `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` in `code/web/.env.local` to your laptop's LAN IP.
 
+### Tabletop Clock & Tournaments
+- `/clock/demo` is a standalone two-player clock. `/clock/<match-id>` asks for a 6-digit PIN, then drives that match's live clock.
+- `/tournaments` and `/tournaments/<id>` are public. Staff controls appear when `localStorage.roook_token` holds a staff JWT.
+- Until `/login` is merged, print a token with `uv run python -m scripts.dev_token` (in `code/api`), then run `localStorage.setItem("roook_token", "<token>")` in the browser console and reload.
+
+### Tests
+```bash
+cd code/api && uv run pytest     # SQLite; set TEST_DATABASE_URL to an empty *_test Postgres DB to include the locking tests
+cd code/web && npm test          # clock logic (Node 22.18+)
+```
+
 ## Branching & Notes
 
 - `main` is the stable base; develop on `feat/<task>` branches (e.g. `feat/auth`, `feat/clock`, `feat/live-match-sync`).
