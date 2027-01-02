@@ -18,6 +18,7 @@ from app.services.chess_engine import (
     build_pgn,
     compute_live_clocks,
 )
+from app.services.tournament import advance_winner
 from app.ws.manager import manager
 
 router = APIRouter(tags=["ws"])
@@ -168,6 +169,7 @@ async def _handle_submit_move(
                 match.status = MatchStatus.FINISHED.value
                 match.result = res.result
                 match.clock_running_side = None
+                advance_winner(db, match)
 
             new_status = match.status
             new_result = match.result
