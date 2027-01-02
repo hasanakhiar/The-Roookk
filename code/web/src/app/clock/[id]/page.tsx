@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 
-import LocalClock from "@/components/clock/LocalClock";
+import ClockScreen from "@/components/clock/ClockScreen";
 
 export const metadata: Metadata = { title: "Tabletop Clock — The Roook" };
 
@@ -11,6 +12,12 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function ClockPage() {
-  return <LocalClock />;
+export default function ClockPage({ params }: PageProps<"/clock/[id]">) {
+  return (
+    <Suspense fallback={<div className="h-dvh bg-slate-950" />}>
+      {params.then(({ id }) => (
+        <ClockScreen key={id} id={id} />
+      ))}
+    </Suspense>
+  );
 }
