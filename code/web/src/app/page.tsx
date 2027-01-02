@@ -42,6 +42,12 @@ export default function HomePage() {
 
       <nav className="mt-8 flex flex-wrap gap-4 text-sm">
         <Link
+          href="/tournaments"
+          className="rounded-md border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          Tournaments
+        </Link>
+        <Link
           href="/login"
           className="rounded-md border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
         >
